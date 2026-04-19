@@ -151,8 +151,68 @@ def extract_kart_objects(
         - center: (x, y) coordinates of the kart's center
         - is_center_kart: Boolean indicating if this is the kart closest to image center
     """
+    with open(info_path) as f:
+        info = json.load(f)
 
-    raise NotImplementedError("Not implemented")
+    kart_names = info["karts"]
+
+    if view_index >= len(info["detections"]):
+        return []
+
+    frame_detections = info["detections"][view_index]
+
+    scale_x = img_width / ORIGINAL_WIDTH
+    scale_y = img_height / ORIGINAL_HEIGHT
+
+    karts = []
+    for detection in frame_detections:
+        class_id, track_id, x1, y1, x2, y2 = detection
+        class_id = int(class_id)
+        track_id = int(track_id)
+
+        if class_id != 1:
+            continue
+
+        x1_s = x1 * scale_x
+        y1_s = y1 * scale_y
+        x2_s = x2 * scale_x
+        y2_s = y2 * scale_y
+
+        # Filter out too-small bounding boxes
+        if (x2_s - x1_s) < min_box_size or (y2_s - y1_s) < min_box_size:
+            continue
+
+        # Filter out karts entirely outside the image
+        if x2_s < 0 or x1_s > img_width or y2_s < 0 or y1_s > img_height:
+            continue
+
+        center_x = (x1_s + x2_s) / 2
+        center_y = (y1_s + y2_s) / 2
+
+        kart_name = kart_names[track_id] if track_id < len(kart_names) else f"unknown_{track_id}"
+
+        karts.append({
+            "instance_id": track_id,
+            "kart_name": kart_name,
+            "center": (center_x, center_y),
+            "is_center_kart": False,
+        })
+
+    # Identify the kart closest to the image center
+    if karts:
+        img_center = (img_width / 2, img_height / 2)
+        min_dist = float("inf")
+        center_idx = 0
+        for i, kart in enumerate(karts):
+            dx = kart["center"][0] - img_center[0]
+            dy = kart["center"][1] - img_center[1]
+            dist = dx * dx + dy * dy
+            if dist < min_dist:
+                min_dist = dist
+                center_idx = i
+        karts[center_idx]["is_center_kart"] = True
+
+    return karts
 
 
 def extract_track_info(info_path: str) -> str:
@@ -165,8 +225,9 @@ def extract_track_info(info_path: str) -> str:
     Returns:
         Track name as a string
     """
-
-    raise NotImplementedError("Not implemented")
+    with open(info_path) as f:
+        info = json.load(f)
+    return info["track"]
 
 
 def generate_qa_pairs(info_path: str, view_index: int, img_width: int = 150, img_height: int = 100) -> list:
