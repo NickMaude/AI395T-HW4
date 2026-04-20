@@ -243,27 +243,107 @@ def generate_qa_pairs(info_path: str, view_index: int, img_width: int = 150, img
     Returns:
         List of dictionaries, each containing a question and answer
     """
+    karts = extract_kart_objects(info_path, view_index, img_width, img_height)
+    track_name = extract_track_info(info_path)
+
+    if not karts:
+        return []
+
+    # Find ego car (track_id == 0)
+    ego_kart = None
+    for kart in karts:
+        if kart["instance_id"] == 0:
+            ego_kart = kart
+            break
+
+    if ego_kart is None:
+        return []
+
+    qa_pairs = []
+
     # 1. Ego car question
-    # What kart is the ego car?
+    qa_pairs.append({
+        "question": "What kart is the ego car?",
+        "answer": ego_kart["kart_name"],
+    })
 
     # 2. Total karts question
-    # How many karts are there in the scenario?
+    qa_pairs.append({
+        "question": "How many karts are there in the scenario?",
+        "answer": str(len(karts)),
+    })
 
-    # 3. Track information questions
-    # What track is this?
+    # 3. Track information question
+    qa_pairs.append({
+        "question": "What track is this?",
+        "answer": track_name,
+    })
 
-    # 4. Relative position questions for each kart
-    # Is {kart_name} to the left or right of the ego car?
-    # Is {kart_name} in front of or behind the ego car?
-    # Where is {kart_name} relative to the ego car?
+    # Compute spatial relationships for non-ego karts
+    ego_cx, ego_cy = ego_kart["center"]
+    other_karts = [k for k in karts if k["instance_id"] != 0]
 
-    # 5. Counting questions
-    # How many karts are to the left of the ego car?
-    # How many karts are to the right of the ego car?
-    # How many karts are in front of the ego car?
-    # How many karts are behind the ego car?
+    left_count = 0
+    right_count = 0
+    front_count = 0
+    behind_count = 0
 
-    raise NotImplementedError("Not implemented")
+    for kart in other_karts:
+        kx, ky = kart["center"]
+        is_left = kx < ego_cx
+        is_front = ky < ego_cy  # smaller y = higher in image = in front
+
+        if is_left:
+            left_count += 1
+        else:
+            right_count += 1
+
+        if is_front:
+            front_count += 1
+        else:
+            behind_count += 1
+
+        lr = "left" if is_left else "right"
+        fb = "front" if is_front else "back"
+
+        # 4a. Left or right question
+        qa_pairs.append({
+            "question": f"Is {kart['kart_name']} to the left or right of the ego car?",
+            "answer": lr,
+        })
+
+        # 4b. Front or behind question
+        qa_pairs.append({
+            "question": f"Is {kart['kart_name']} in front of or behind the ego car?",
+            "answer": fb,
+        })
+
+        # 4c. Combined relative position question
+        qa_pairs.append({
+            "question": f"Where is {kart['kart_name']} relative to the ego car?",
+            "answer": f"{fb} and {lr}",
+        })
+
+    # 5. Counting questions (only if there are other karts)
+    if other_karts:
+        qa_pairs.append({
+            "question": "How many karts are to the left of the ego car?",
+            "answer": str(left_count),
+        })
+        qa_pairs.append({
+            "question": "How many karts are to the right of the ego car?",
+            "answer": str(right_count),
+        })
+        qa_pairs.append({
+            "question": "How many karts are in front of the ego car?",
+            "answer": str(front_count),
+        })
+        qa_pairs.append({
+            "question": "How many karts are behind the ego car?",
+            "answer": str(behind_count),
+        })
+
+    return qa_pairs
 
 
 def check_qa_pairs(info_file: str, view_index: int):
