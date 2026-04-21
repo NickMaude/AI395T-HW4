@@ -389,8 +389,60 @@ You probably need to add additional commands to Fire below.
 """
 
 
+def batch_generate(data_dir: str = None, split: str = "train", output_file: str = None):
+    """
+    Batch-generate QA pairs for all info.json files in a data split.
+
+    Args:
+        data_dir: Root data directory (default: data/)
+        split: Dataset split to process (default: "train")
+        output_file: Output JSON file path (default: data/{split}/balanced_qa_pairs.json)
+    """
+    if data_dir is None:
+        data_dir = Path(__file__).parent.parent / "data"
+    else:
+        data_dir = Path(data_dir)
+
+    split_dir = data_dir / split
+    if output_file is None:
+        output_file = split_dir / "balanced_qa_pairs.json"
+    else:
+        output_file = Path(output_file)
+
+    info_files = sorted(split_dir.glob("*_info.json"))
+    print(f"Found {len(info_files)} info files in {split_dir}")
+
+    all_qa_pairs = []
+    for info_file in info_files:
+        base_name = info_file.stem.replace("_info", "")
+
+        # Read info to get the number of views
+        with open(info_file) as f:
+            info = json.load(f)
+        num_views = len(info["detections"])
+
+        for view_index in range(num_views):
+            # Check that the corresponding image exists
+            image_name = f"{base_name}_{view_index:02d}_im.jpg"
+            image_path = split_dir / image_name
+            if not image_path.exists():
+                continue
+
+            qa_pairs = generate_qa_pairs(str(info_file), view_index)
+            for qa in qa_pairs:
+                qa["image_file"] = f"{split}/{image_name}"
+            all_qa_pairs.extend(qa_pairs)
+
+    print(f"Generated {len(all_qa_pairs)} QA pairs")
+
+    with open(output_file, "w") as f:
+        json.dump(all_qa_pairs, f, indent=2)
+
+    print(f"Saved to {output_file}")
+
+
 def main():
-    fire.Fire({"check": check_qa_pairs})
+    fire.Fire({"check": check_qa_pairs, "generate": batch_generate})
 
 
 if __name__ == "__main__":

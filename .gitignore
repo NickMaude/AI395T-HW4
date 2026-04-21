@@ -1,2 +1,5 @@
 supertux_data.zip
 supertux_data/*
+data/*
+*/__pycache__/*
+homework/vlm_sft/*

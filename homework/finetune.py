@@ -16,15 +16,31 @@ DEVICE = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is
 processor = AutoProcessor.from_pretrained("HuggingFaceTB/SmolVLM-256M-Instruct")
 
 
-def load(model_name: str = "vlm_model") -> BaseVLM:
+def _resolve_model_path(model_name: str, default_name: str) -> Path:
+    model_path = Path(model_name)
+    if not model_path.is_absolute():
+        model_path = Path(__file__).parent / model_path
+
+    if (model_path / "adapter_config.json").exists():
+        return model_path
+
+    if model_name == default_name:
+        fallback_path = Path(__file__).parent / "vlm_sft"
+        if (fallback_path / "adapter_config.json").exists():
+            return fallback_path
+
+    raise ValueError(f"Can't find 'adapter_config.json' at '{model_path}'")
+
+
+def load(model_name: str = "vlm_sft") -> BaseVLM:
     from pathlib import Path
 
     from peft import PeftModel
 
-    model_path = Path(__file__).parent / model_name
+    model_path = _resolve_model_path(model_name, "vlm_sft")
 
     vlm = BaseVLM()
-    vlm.model = PeftModel.from_pretrained(vlm.model, model_path).to(vlm.device)
+    vlm.model = PeftModel.from_pretrained(vlm.model, str(model_path)).to(vlm.device)
     vlm.model.eval()
 
     return vlm
