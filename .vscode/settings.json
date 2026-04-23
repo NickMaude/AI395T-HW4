@@ -1,0 +1,8 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^Write-Host \"Starting caption generation\\.\\.\\.\"; python -c \"from homework\\.generate_captions import generate_all; generate_all\\('train'\\); print\\('DONE'\\)\" ; Write-Host \"Command returned\\.\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}

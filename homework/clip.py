@@ -16,6 +16,7 @@ from .data import CaptionDataset, MultiChoiceQADataset
 processor = AutoProcessor.from_pretrained("HuggingFaceTB/SmolVLM-256M-Instruct")
 
 device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+print(f"Using device: {device}")
 
 
 def _resolve_model_path(model_name: str, default_name: str) -> Path:
@@ -117,8 +118,13 @@ class CLIP(nn.Module):
         super().__init__()
         self.vision_encoder = vision_encoder
         self.text_encoder = text_encoder
-        # TODO: implement the rest components
-        raise NotImplementedError("Not implemented")
+        # vision encoder hidden_dim = 768 (SigLIP/Idefics3), text encoder hidden_dim = 576 (SmolLM)
+        vision_hidden_dim = vision_encoder.config.hidden_size
+        text_hidden_dim = text_encoder.config.hidden_size
+        self.vision_proj = nn.Linear(vision_hidden_dim, proj_dim)
+        self.text_proj = nn.Linear(text_hidden_dim, proj_dim)
+        import math
+        self.temperature = nn.Parameter(torch.tensor(math.log(1.0 / temperature)))
 
     def encode_image(self, image: torch.Tensor) -> torch.Tensor:
         return self.vision_encoder(image)
@@ -194,9 +200,27 @@ class CLIP(nn.Module):
             (NOTE: you don't need to use the variable `labels`, this is just for compatibility with the Trainer class)
             (Hint: refer to returned values of the __getitem__ method in the CaptionDatasetForTraining class)
         Returns:
-            TODO: think about the what values should be returned
+            Tuple of (image_features, text_features, temperature) where features are L2-normalized.
         """
-        raise NotImplementedError("Not implemented")
+        import torch.nn.functional as F
+
+        # Encode image: [B, seq_len, vision_hidden_dim] -> mean pool -> project -> normalize
+        vision_out = self.vision_encoder(pixel_values)
+        img_hidden = vision_out.last_hidden_state  # [B, seq_len, hidden_dim]
+        img_emb = img_hidden.mean(dim=1)           # [B, hidden_dim]
+        image_features = F.normalize(self.vision_proj(img_emb), dim=-1)
+
+        # Encode text: [B, T, text_hidden_dim] -> masked mean pool -> project -> normalize
+        text_out = self.text_encoder(input_ids=input_ids, attention_mask=attention_mask)
+        text_hidden = text_out.last_hidden_state  # [B, T, hidden_dim]
+        if attention_mask is not None:
+            mask = attention_mask.unsqueeze(-1).to(text_hidden.dtype)
+            text_emb = (text_hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp(min=1)
+        else:
+            text_emb = text_hidden.mean(dim=1)
+        text_features = F.normalize(self.text_proj(text_emb), dim=-1)
+
+        return (image_features, text_features, self.temperature)
 
 
 def compute_clip_loss(
@@ -215,7 +239,14 @@ def compute_clip_loss(
     Returns:
         The loss for the CLIP model.
     """
-    raise NotImplementedError("Not implemented")
+    import torch.nn.functional as F
+
+    image_features, text_features, temperature = outputs
+    # Symmetric InfoNCE: logits scaled by exp(temperature)
+    logits = (image_features @ text_features.T) * temperature.exp()
+    targets = torch.arange(len(image_features), device=image_features.device)
+    loss = (F.cross_entropy(logits, targets) + F.cross_entropy(logits.T, targets)) / 2
+    return loss
 
 
 def get_target_modules_for_lora(model: nn.Module) -> list[str]:
@@ -236,10 +267,10 @@ def train(
     data_dir: Path | None = None,
     output_dir: str = "clip",
     num_train_epochs: float = 0.05,  # for debugging purpose, increase this once the dry run works
-    per_device_train_batch_size: int = 1024,
+    per_device_train_batch_size: int = 64,
     gradient_accumulation_steps: int = 1,
     learning_rate: float = 5e-4,
-    num_workers: int = 16,
+    num_workers: int = 0,
 ):
     vlm = BaseVLM()
 

@@ -67,9 +67,10 @@ def custom_data_collator(features: list[dict[str, torch.Tensor]]) -> dict[str, t
 
 
 class VQADatasetForTraining(Dataset):
-    def __init__(self, dataset: VQADataset, processor: AutoProcessor):
+    def __init__(self, dataset: VQADataset, processor: AutoProcessor, format_prompt_fn=None):
         self.dataset = dataset
         self.processor = processor
+        self.format_prompt_fn = format_prompt_fn or (lambda q: q)
         self.features = ["image", "question", "answer"]
         self.image_token_id = self.processor.tokenizer.additional_special_tokens_ids[
             self.processor.tokenizer.additional_special_tokens.index("<image>")
@@ -83,7 +84,8 @@ class VQADatasetForTraining(Dataset):
         item = self.dataset[idx]
         image = Image.open(item["image_path"]).convert("RGB")
         # Prepare input text in chat format
-        input_message = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": item["question"]}]}]
+        formatted_q = self.format_prompt_fn(item["question"])
+        input_message = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": formatted_q}]}]
         prompt = self.processor.apply_chat_template(input_message, add_generation_prompt=True)
         full_text = prompt + item["answer"]  # append the answer to the prompt
 
@@ -127,14 +129,15 @@ def train(
     data_dir: Path | None = None,
     train_dataset_name: str = "train",
     output_dir: str = "vlm_sft",
-    num_train_epochs: int = 0.05,  # use only 0.05 epoch for training
+    num_train_epochs: float = 1.0,
     per_device_train_batch_size: int = 8,
     gradient_accumulation_steps: int = 4,
     learning_rate: float = 5e-4,
     lora_r: int = 8,
     lora_alpha: int = 32,
     lora_dropout: float = 0.0,
-    num_workers: int = 16,
+    num_workers: int = 0,
+    resume_from_checkpoint: bool = False,
 ):
     """
     Fine-tune a VLM model using LoRA.
@@ -187,7 +190,7 @@ def train(
     # Prepare datasets
     train_dataset = VQADataset(train_dataset_name, data_dir)
 
-    train_dataset = VQADatasetForTraining(train_dataset, processor)
+    train_dataset = VQADatasetForTraining(train_dataset, processor, format_prompt_fn=vlm.format_prompt)
 
     if processor.tokenizer.pad_token is None:
         processor.tokenizer.pad_token = processor.tokenizer.eos_token
@@ -205,7 +208,7 @@ def train(
         logging_steps=1,
         save_strategy="steps",
         save_steps=50,
-        save_total_limit=2,
+        save_total_limit=10,
         label_names=["labels"],
         dataloader_num_workers=num_workers,
     )
@@ -219,7 +222,7 @@ def train(
     )
 
     # Train the model
-    trainer.train()
+    trainer.train(resume_from_checkpoint=resume_from_checkpoint or None)
 
     # Save the model
     trainer.save_model(output_dir)

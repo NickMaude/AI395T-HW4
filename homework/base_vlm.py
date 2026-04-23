@@ -22,12 +22,13 @@ class BaseVLM:
             _attn_implementation="eager",
         ).to(DEVICE)
         self.device = DEVICE
+        print(f"Loaded model on {self.device}")
 
     def format_prompt(self, question: str) -> str:
         """
         Format the question into a prompt for the VLM.
         """
-        return question
+        return f"{question}\nAnswer with only the exact word or short phrase. Do not explain."
 
     def generate(self, image_path: str, question: str) -> str:
         """
